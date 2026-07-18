@@ -20,81 +20,10 @@ import pandas as pd
 import plotly.graph_objects as go
 import uuid
 import json
-import os
-from pathlib import Path
 from datetime import datetime, timedelta
 from contextlib import contextmanager
 
-# Writable DB location — source mount is read-only on Streamlit Cloud
-_APP_DIR = Path(__file__).resolve().parent
-_DB_DIR = Path(os.environ.get("STREAMLIT_DB_DIR", str(Path.home() / "data")))
-_DB_DIR.mkdir(parents=True, exist_ok=True)
-DB_PATH = str(_DB_DIR / "stockbit.db")
-
-
-# ── Auto-init DB (schema + seed) ────────────────────────────
-def _init_db():
-    """Create tables and seed data if DB is empty. Idempotent."""
-    schema_sql = (_APP_DIR / "stockbit-simulator.sql").read_text()
-    conn = sqlite3.connect(DB_PATH)
-    conn.executescript(schema_sql)
-    # Check if seeds are needed
-    count = conn.execute("SELECT COUNT(*) FROM stocks").fetchone()[0]
-    if count == 0:
-        conn.close()
-        # Reuse seed logic inline to avoid import path issues
-        import random as _rng
-        from datetime import date as _date, timedelta as _td
-
-        STOCKS = [
-            ("BBCA", "Bank Central Asia", "Banking"),
-            ("TLKM", "Telkom Indonesia", "Telecom"),
-            ("ASII", "Astra International", "Automotive"),
-            ("UNVR", "Unilever Indonesia", "Consumer Goods"),
-            ("BBRI", "Bank Rakyat Indonesia", "Banking"),
-        ]
-        SCENARIOS = [
-            ("Bull Market Rally", "bull", "A sustained upward trend driven by strong economic growth, rising corporate earnings, and increased investor confidence in the Indonesian market."),
-            ("Bear Market Crash", "bear", "A sharp market decline triggered by capital outflows, weakening rupiah, and deteriorating macroeconomic conditions leading to widespread selling pressure."),
-            ("Sideways Consolidation", "sideways", "Market trades in a narrow range with no clear directional trend as investors await catalysts amid mixed economic signals and balanced supply-demand dynamics."),
-        ]
-        STOCK_CONFIG = {
-            "BBCA": {"start": 9200, "vol_base": 15_000_000},
-            "TLKM": {"start": 3600, "vol_base": 25_000_000},
-            "ASII": {"start": 5200, "vol_base": 12_000_000},
-            "UNVR": {"start": 3400, "vol_base": 8_000_000},
-            "BBRI": {"start": 5700, "vol_base": 20_000_000},
-        }
-        START_DATE = _date(2024, 1, 2)
-
-        conn = sqlite3.connect(DB_PATH)
-        _rng.seed(42)
-        conn.executemany("INSERT INTO stocks (stock_code, company_name, sector) VALUES (?, ?, ?)", STOCKS)
-        conn.executemany("INSERT INTO scenarios (scenario_name, market_type, description) VALUES (?, ?, ?)", SCENARIOS)
-        for code, _, _ in STOCKS:
-            cfg = STOCK_CONFIG[code]
-            price = cfg["start"]
-            rows = []
-            d = START_DATE
-            for _ in range(60):
-                while d.weekday() >= 5:
-                    d += _td(days=1)
-                ret = 0.0008 + 0.015 * _rng.gauss(0, 1)
-                close = round(price * (1 + ret))
-                op = round(price * (1 + _rng.gauss(0, 0.005)))
-                lo = min(op, close) - round(abs(_rng.gauss(0, price * 0.005)))
-                hi = max(op, close) + round(abs(_rng.gauss(0, price * 0.005)))
-                lo = max(lo, 1)
-                vol = int(cfg["vol_base"] * (0.5 + _rng.random()))
-                rows.append((code, d.strftime("%Y-%m-%d"), op, hi, lo, close, vol))
-                price = close
-                d += _td(days=1)
-            conn.executemany("INSERT INTO market_prices (stock_code, datetime, open, high, low, close, volume) VALUES (?,?,?,?,?,?,?)", rows)
-        conn.commit()
-        conn.close()
-
-
-_init_db()
+DB_PATH = "db"  # SQLite file, relative to cwd (app/)
 
 
 # ── DB helpers ──────────────────────────────────────────────
