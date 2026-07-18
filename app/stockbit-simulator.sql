@@ -1,7 +1,7 @@
 -- Aktifkan Foreign Keys (wajib dijalankan di SQLite)
 PRAGMA foreign_keys = ON;
 
-CREATE TABLE players (
+CREATE TABLE IF NOT EXISTS players (
     -- UUID disimpan sebagai TEXT di SQLite. 
     -- UUID harus di-generate dari sisi aplikasi saat melakukan INSERT.
     player_id TEXT PRIMARY KEY,
@@ -17,7 +17,7 @@ CREATE TABLE players (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE scenarios (
+CREATE TABLE IF NOT EXISTS scenarios (
     -- SERIAL diganti menjadi INTEGER PRIMARY KEY AUTOINCREMENT
     scenario_id INTEGER PRIMARY KEY AUTOINCREMENT,
     scenario_name VARCHAR(100),
@@ -25,7 +25,7 @@ CREATE TABLE scenarios (
     description TEXT
 );
 
-CREATE TABLE game_sessions (
+CREATE TABLE IF NOT EXISTS game_sessions (
     session_id TEXT PRIMARY KEY,
 
     player_id TEXT NOT NULL REFERENCES players(player_id),
@@ -43,13 +43,13 @@ CREATE TABLE game_sessions (
     created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
 );
 
-CREATE TABLE stocks (
+CREATE TABLE IF NOT EXISTS stocks (
     stock_code VARCHAR(10) PRIMARY KEY,
     company_name VARCHAR(200),
     sector VARCHAR(100)
 );
 
-CREATE TABLE market_prices (
+CREATE TABLE IF NOT EXISTS market_prices (
 
     market_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -66,10 +66,10 @@ CREATE TABLE market_prices (
     volume INTEGER
 );
 
-CREATE INDEX idx_market_stock_datetime
+CREATE INDEX IF NOT EXISTS idx_market_stock_datetime
 ON market_prices(stock_code, datetime);
 
-CREATE TABLE trade_orders (
+CREATE TABLE IF NOT EXISTS trade_orders (
 
     order_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -94,7 +94,7 @@ CREATE TABLE trade_orders (
     execution_time TIMESTAMP
 );
 
-CREATE TABLE portfolio_snapshots (
+CREATE TABLE IF NOT EXISTS portfolio_snapshots (
 
     snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -116,7 +116,7 @@ CREATE TABLE portfolio_snapshots (
     drawdown NUMERIC(18,2)
 );
 
-CREATE TABLE holdings (
+CREATE TABLE IF NOT EXISTS holdings (
 
     holding_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -133,7 +133,7 @@ CREATE TABLE holdings (
     current_price NUMERIC(12,2)
 );
 
-CREATE TABLE telemetry_events (
+CREATE TABLE IF NOT EXISTS telemetry_events (
 
     event_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -150,7 +150,7 @@ CREATE TABLE telemetry_events (
     payload TEXT
 );
 
-CREATE TABLE decision_logs (
+CREATE TABLE IF NOT EXISTS decision_logs (
 
     decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -168,7 +168,7 @@ CREATE TABLE decision_logs (
     reason TEXT
 );
 
-CREATE TABLE questionnaires (
+CREATE TABLE IF NOT EXISTS questionnaires (
 
     questionnaire_id INTEGER PRIMARY KEY AUTOINCREMENT,
 
@@ -184,20 +184,20 @@ CREATE TABLE questionnaires (
     created_at TIMESTAMP
 );
 
-CREATE INDEX idx_event_session
+CREATE INDEX IF NOT EXISTS idx_event_session
 ON telemetry_events(session_id);
 
-CREATE INDEX idx_event_time
+CREATE INDEX IF NOT EXISTS idx_event_time
 ON telemetry_events(event_time);
 
-CREATE INDEX idx_event_type
+CREATE INDEX IF NOT EXISTS idx_event_type
 ON telemetry_events(event_type);
 
-CREATE INDEX idx_event_stock
+CREATE INDEX IF NOT EXISTS idx_event_stock
 ON telemetry_events(stock_code);
 
-CREATE INDEX idx_trade_session
+CREATE INDEX IF NOT EXISTS idx_trade_session
 ON trade_orders(session_id);
 
-CREATE INDEX idx_snapshot_session
+CREATE INDEX IF NOT EXISTS idx_snapshot_session
 ON portfolio_snapshots(session_id);

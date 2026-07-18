@@ -11,9 +11,14 @@ Idempotent — safe to re-run.
 """
 import sqlite3
 import random
+import os
+from pathlib import Path
 from datetime import date, timedelta
 
-DB_PATH = "db"
+_APP_DIR = Path(__file__).resolve().parent
+_DB_DIR = Path(os.environ.get("STREAMLIT_DB_DIR", str(Path.home() / "data")))
+_DB_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = str(_DB_DIR / "stockbit.db")
 
 STOCKS = [
     ("BBCA", "Bank Central Asia", "Banking"),
