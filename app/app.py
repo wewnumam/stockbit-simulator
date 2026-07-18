@@ -10,8 +10,7 @@ Pages: Register → Scenario Select → Trading → Summary + Questionnaire
 Usage:
     streamlit run app.py
 
-Requires: SQLite database at `db` (create with stockbit-simulator.sql,
-          populate with seed_data.py). See README.md for setup.
+Auto-creates SQLite database with schema + seed data on first run.
 """
 
 import streamlit as st
@@ -20,10 +19,130 @@ import pandas as pd
 import plotly.graph_objects as go
 import uuid
 import json
-from datetime import datetime, timedelta
+import os
+import random
+from pathlib import Path
+from datetime import datetime, timedelta, date
 from contextlib import contextmanager
 
-DB_PATH = "db"  # SQLite file, relative to cwd (app/)
+# Writable DB — source mount is read-only on Streamlit Cloud
+_DB_DIR = Path(os.environ.get("STREAMLIT_DB_DIR", str(Path.home() / "data")))
+_DB_DIR.mkdir(parents=True, exist_ok=True)
+DB_PATH = str(_DB_DIR / "stockbit.db")
+
+# ── Schema (inline — no file read needed) ───────────────────
+SCHEMA_SQL = """
+PRAGMA foreign_keys = ON;
+CREATE TABLE IF NOT EXISTS players (
+    player_id TEXT PRIMARY KEY, username VARCHAR(50) UNIQUE NOT NULL,
+    age INTEGER, gender VARCHAR(20), education VARCHAR(100),
+    investment_experience VARCHAR(50), risk_profile VARCHAR(30),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS scenarios (
+    scenario_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    scenario_name VARCHAR(100), market_type VARCHAR(30), description TEXT
+);
+CREATE TABLE IF NOT EXISTS game_sessions (
+    session_id TEXT PRIMARY KEY, player_id TEXT NOT NULL REFERENCES players(player_id),
+    scenario_id INTEGER REFERENCES scenarios(scenario_id),
+    start_time TIMESTAMP, end_time TIMESTAMP, total_duration_seconds INTEGER,
+    initial_cash NUMERIC(18,2), final_cash NUMERIC(18,2),
+    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS stocks (
+    stock_code VARCHAR(10) PRIMARY KEY, company_name VARCHAR(200), sector VARCHAR(100)
+);
+CREATE TABLE IF NOT EXISTS market_prices (
+    market_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    stock_code VARCHAR(10) REFERENCES stocks(stock_code), datetime TIMESTAMP,
+    open NUMERIC(12,2), high NUMERIC(12,2), low NUMERIC(12,2), close NUMERIC(12,2),
+    volume INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_market_stock_datetime ON market_prices(stock_code, datetime);
+CREATE TABLE IF NOT EXISTS trade_orders (
+    order_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT REFERENCES game_sessions(session_id),
+    stock_code VARCHAR(10) REFERENCES stocks(stock_code),
+    order_time TIMESTAMP, order_type VARCHAR(10), quantity INTEGER,
+    price NUMERIC(12,2), total NUMERIC(18,2), status VARCHAR(20), execution_time TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS portfolio_snapshots (
+    snapshot_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT REFERENCES game_sessions(session_id), snapshot_time TIMESTAMP,
+    cash NUMERIC(18,2), asset_value NUMERIC(18,2), total_value NUMERIC(18,2),
+    unrealized_profit NUMERIC(18,2), realized_profit NUMERIC(18,2), drawdown NUMERIC(18,2)
+);
+CREATE TABLE IF NOT EXISTS holdings (
+    holding_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT REFERENCES game_sessions(session_id),
+    stock_code VARCHAR(10) REFERENCES stocks(stock_code),
+    quantity INTEGER, average_price NUMERIC(12,2), current_price NUMERIC(12,2)
+);
+CREATE TABLE IF NOT EXISTS telemetry_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT REFERENCES game_sessions(session_id), event_time TIMESTAMP,
+    event_type VARCHAR(50), stock_code VARCHAR(10), payload TEXT
+);
+CREATE TABLE IF NOT EXISTS decision_logs (
+    decision_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    session_id TEXT REFERENCES game_sessions(session_id), stock_code VARCHAR(10),
+    decision_time TIMESTAMP, decision VARCHAR(20), confidence INTEGER, reason TEXT
+);
+CREATE TABLE IF NOT EXISTS questionnaires (
+    questionnaire_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    player_id TEXT REFERENCES players(player_id), risk_score NUMERIC(5,2),
+    financial_literacy NUMERIC(5,2), emotion_score NUMERIC(5,2), created_at TIMESTAMP
+);
+CREATE INDEX IF NOT EXISTS idx_event_session ON telemetry_events(session_id);
+CREATE INDEX IF NOT EXISTS idx_event_time ON telemetry_events(event_time);
+CREATE INDEX IF NOT EXISTS idx_event_type ON telemetry_events(event_type);
+CREATE INDEX IF NOT EXISTS idx_event_stock ON telemetry_events(stock_code);
+CREATE INDEX IF NOT EXISTS idx_trade_session ON trade_orders(session_id);
+CREATE INDEX IF NOT EXISTS idx_snapshot_session ON portfolio_snapshots(session_id);
+"""
+
+_db_initialized = False
+
+
+def _ensure_db():
+    """Create tables + seed data on first DB access. Idempotent."""
+    global _db_initialized
+    if _db_initialized:
+        return
+    conn = sqlite3.connect(DB_PATH)
+    conn.executescript(SCHEMA_SQL)
+    if conn.execute("SELECT COUNT(*) FROM stocks").fetchone()[0] == 0:
+        _STOCKS = [("BBCA","Bank Central Asia","Banking"),("TLKM","Telkom Indonesia","Telecom"),
+                    ("ASII","Astra International","Automotive"),("UNVR","Unilever Indonesia","Consumer Goods"),
+                    ("BBRI","Bank Rakyat Indonesia","Banking")]
+        _SCENARIOS = [
+            ("Bull Market Rally","bull","A sustained upward trend driven by strong economic growth, rising corporate earnings, and increased investor confidence in the Indonesian market."),
+            ("Bear Market Crash","bear","A sharp market decline triggered by capital outflows, weakening rupiah, and deteriorating macroeconomic conditions leading to widespread selling pressure."),
+            ("Sideways Consolidation","sideways","Market trades in a narrow range with no clear directional trend as investors await catalysts amid mixed economic signals and balanced supply-demand dynamics.")]
+        _CFG = {"BBCA":(9200,15_000_000),"TLKM":(3600,25_000_000),"ASII":(5200,12_000_000),
+                "UNVR":(3400,8_000_000),"BBRI":(5700,20_000_000)}
+        random.seed(42)
+        conn.executemany("INSERT INTO stocks (stock_code,company_name,sector) VALUES (?,?,?)", _STOCKS)
+        conn.executemany("INSERT INTO scenarios (scenario_name,market_type,description) VALUES (?,?,?)", _SCENARIOS)
+        for code, (start, vol_base) in _CFG.items():
+            price, d, rows = start, date(2024,1,2), []
+            for _ in range(60):
+                while d.weekday() >= 5:
+                    d += timedelta(days=1)
+                close = round(price * (1 + 0.0008 + 0.015 * random.gauss(0,1)))
+                op = round(price * (1 + random.gauss(0,0.005)))
+                lo = max(min(op,close) - round(abs(random.gauss(0,price*0.005))), 1)
+                hi = max(op,close) + round(abs(random.gauss(0,price*0.005)))
+                rows.append((code, d.strftime("%Y-%m-%d"), op, hi, lo, close,
+                             int(vol_base*(0.5+random.random()))))
+                price, d = close, d + timedelta(days=1)
+            conn.executemany(
+                "INSERT INTO market_prices (stock_code,datetime,open,high,low,close,volume) VALUES (?,?,?,?,?,?,?)",
+                rows)
+        conn.commit()
+    conn.close()
+    _db_initialized = True
 
 
 # ── DB helpers ──────────────────────────────────────────────
@@ -31,6 +150,7 @@ DB_PATH = "db"  # SQLite file, relative to cwd (app/)
 @contextmanager
 def get_db():  # noqa: E302 — section separator above
     """Context manager yielding a connection with FK enforcement and auto-commit."""
+    _ensure_db()
     conn = sqlite3.connect(DB_PATH)
     conn.execute("PRAGMA foreign_keys = ON")
     conn.row_factory = sqlite3.Row
